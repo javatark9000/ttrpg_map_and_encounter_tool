@@ -525,7 +525,6 @@ final class GameService
                 'encounter.include',
                 'encounter.restart_round',
                 'encounter.stop',
-                'initiative.set',
                 'initiative.reorder_tie',
                 'turn.next',
                 'turn.rollback',
@@ -569,7 +568,7 @@ final class GameService
                 'encounter.include' => $this->encounterInclude($scenarioId, $p),
                 'encounter.restart_round' => $this->encounterRestartRound($scenarioId),
                 'encounter.stop' => $this->encounterStop($scenarioId),
-                'initiative.set' => $this->initiativeSet($scenarioId, $p),
+                'initiative.set' => $this->initiativeSet($scenarioId, $user, $p),
                 'initiative.reorder_tie' => $this->initiativeReorder($scenarioId, $p),
                 'turn.next' => $this->turnNext($scenarioId),
                 'turn.rollback' => $this->turnRollback($scenarioId),
@@ -1708,20 +1707,36 @@ final class GameService
         return ['state' => 'OFF'];
     }
 
-    private function initiativeSet(int $sid, array $p): array
+    private function initiativeSet(int $sid, array $user, array $p): array
     {
         $kind = strtoupper((string) ($p['kind'] ?? ''));
         $id = (int) ($p['id'] ?? 0);
         $value = $p['initiative'] ?? null;
         $value = $value === null || $value === '' ? null : (int) $value;
+        if ($user['role'] !== 'DM') {
+            if ($kind !== 'PLAYER') {
+                throw new RuntimeException('Solo puedes cambiar la iniciativa de tus personajes.');
+            }
+            $owned = $this->one(
+                'SELECT 1 FROM scenario_players WHERE id=? AND scenario_id=? AND user_id=?',
+                [$id, $sid, $user['id']],
+            );
+            if (!$owned) {
+                throw new RuntimeException('No puedes cambiar la iniciativa de este personaje.');
+            }
+        }
         if ($kind === 'NPC') {
             $this->db
                 ->prepare('UPDATE npc_characters SET initiative=? WHERE id=? AND scenario_id=?')
                 ->execute([$value, $id, $sid]);
         } elseif ($kind === 'PLAYER') {
-            $this->db
-                ->prepare('UPDATE scenario_players SET initiative=? WHERE id=? AND scenario_id=?')
-                ->execute([$value, $id, $sid]);
+            $sql = 'UPDATE scenario_players SET initiative=? WHERE id=? AND scenario_id=?';
+            $args = [$value, $id, $sid];
+            if ($user['role'] !== 'DM') {
+                $sql .= ' AND user_id=?';
+                $args[] = $user['id'];
+            }
+            $this->db->prepare($sql)->execute($args);
         } else {
             throw new RuntimeException('Participante inválido.');
         }

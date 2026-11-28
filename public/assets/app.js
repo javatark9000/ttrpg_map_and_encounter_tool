@@ -3734,7 +3734,11 @@ function inspect(t, refresh = false) {
     cloneActive =
       state.cloneSource && state.cloneSource.kind === t.kind && +t.id === +state.cloneSource.id;
   const maxHealth = Number(t.max_health ?? t.health ?? 0),
-    damageReceived = Math.max(0, maxHealth - Number(t.health ?? maxHealth));
+    damageReceived = Math.max(0, maxHealth - Number(t.health ?? maxHealth)),
+    canEditInitiative =
+      t.initiative !== undefined &&
+      (state.user.role === 'DM' ||
+        (state.user.role === 'PLAYER' && t.kind === 'PLAYER' && +t.user_id === +state.user.id));
   let html = `<div class="b-inspector-header">${avatar(t)}<div class="b-inspector-identity"><h2>${esc(t.name || t.user_name)}</h2><p>${t.kind === 'PLAYER' ? 'Personaje de jugador' : t.kind === 'NPC' ? 'NPC' : 'Objeto'}${t.visible !== undefined && !+t.visible ? ' · Oculto' : ''}${t.health !== undefined && +t.health <= 0 ? ' · Caído' : ''}</p></div><button id="inspect-close" class="icon-button" type="button" aria-label="Cerrar Inspector">${icon('close')}</button></div><div class="token-card">${t.kind === 'NPC' && state.user.role === 'DM' && t.codex_creature_id ? '<button id="inspect-creature-info" type="button">Ver ficha de criatura</button>' : ''}`;
   if (t.health !== undefined)
     html += `<div class="health-value"><span id="inspect-health-display">${displayHp(t.health, t)}</span> <small>/ ${maxHealth} PV</small></div><div class="health-track"><i id="inspect-health-track" style="--health:${Math.max(0, Math.min(100, (+t.health / Math.max(1, maxHealth)) * 100))}%"></i></div>`;
@@ -3756,8 +3760,8 @@ function inspect(t, refresh = false) {
   if (state.user.role === 'DM' && t.kind !== 'OBJECT') html += '<div class="stat-grid">';
   if (t.kind === 'NPC' && state.user.role === 'DM')
     html += `<label><span>Clase de armadura</span><input id="inspect-ac" type="number" value="${t.armor_class ?? ''}" placeholder="Sin CA"></label>`;
-  if (t.initiative !== undefined && state.user.role === 'DM')
-    html += `<label><span>Iniciativa</span><input id="inspect-init" type="number" value="${t.initiative ?? ''}"></label>`;
+  if (canEditInitiative)
+    html += `<label><span>Iniciativa${state.user.role === 'PLAYER' ? ' · guardado automático' : ''}</span><input id="inspect-init" type="number" value="${t.initiative ?? ''}"></label>`;
   if (state.user.role === 'DM' && t.kind !== 'OBJECT') html += '</div>';
   if (t.kind === 'PLAYER' && state.user.role === 'DM')
     html += `<label>Notas privadas del jugador<textarea id="inspect-player-notes" rows="6">${esc(t.dm_notes || '')}</textarea></label>`;
@@ -3804,6 +3808,21 @@ function inspect(t, refresh = false) {
       });
   updateDelayTurnControl();
   refreshInterface();
+  if ($('#inspect-init') && state.user.role === 'PLAYER') {
+    const initiativeInput = $('#inspect-init');
+    const inspectorScenario = state.scenarioId;
+    initiativeInput.addEventListener('input', () => {
+      clearTimeout(state.inspectorSaveTimer);
+      state.inspectorSaveTimer = setTimeout(() => {
+        state.inspectorSaveTimer = null;
+        if (inspectorScenario !== state.scenarioId || !initiativeInput.isConnected) return;
+        const initiative = initiativeInput.value === '' ? null : +initiativeInput.value;
+        const previous = t.initiative == null ? null : +t.initiative;
+        if (initiative !== previous)
+          command('initiative.set', { kind: 'PLAYER', id: +t.id, initiative });
+      }, 650);
+    });
+  }
   if (state.user.role === 'DM') {
     if ($('#inspect-visible'))
       $('#inspect-visible').onchange = (e) =>
